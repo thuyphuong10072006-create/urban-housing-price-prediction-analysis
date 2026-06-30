@@ -1,0 +1,236 @@
+---
+title: "Project nhà ở đô thị: dự báo và giải thích giá nhà"
+author: "Họ và tên: Hà Thúy Phương"
+date: "`r Sys.Date()`"
+output: word_document
+editor_options: 
+  markdown: 
+    wrap: sentence
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 7,
+  fig.height = 5
+)
+
+library(MASS)      
+library(ggplot2)   
+library(car)       
+library(corrplot)
+```
+
+# 1. Mục tiêu nghiên cứu
+
+Báo cáo này tập trung phân tích các yếu tố ảnh hưởng đến giá nhà trung vị tại Boston. Hai mục tiêu chính bao gồm: 
+- Xác định và đo lường mức độ tác động của các biến số (như số phòng, tỷ lệ tội phạm, mức độ ô nhiễm...) đến giá nhà (medv). 
+- Xây dựng, đánh giá và so sánh hiệu quả của mô hình đầy đủ (Full Model) và mô hình chọn biến (Reduced Model) nhằm tìm ra phương pháp dự báo tối ưu.
+
+# 2. Nguồn dữ liệu và cách nạp dữ liệu
+
+Bộ dữ liệu Boston được cung cấp trong gói MASS của R. Dữ liệu gồm 506 quan sát và 14 biến, phản ánh các đặc điểm kinh tế - xã hội, môi trường và nhà ở tại khu vực Boston (Hoa Kỳ). Biến mục tiêu là medv – giá nhà trung vị (đơn vị: 1000 USD).
+Các thư viện hỗ trợ bao gồm ggplot2 (vẽ biểu đồ), car (kiểm tra đa cộng tuyến), và corrplot.
+
+```{r load_data}
+data("Boston")
+df <- Boston
+```
+
+# 3. Làm sạch dữ liệu
+
+Tiến hành kiểm tra cấu trúc dữ liệu, tìm kiếm giá trị khuyết thiếu (NA) và thống kê biến mục tiêu.
+
+```{r data_inspection}
+# 1. Kiểm tra cấu trúc dữ liệu
+str(df)
+# 2. Kiểm tra giá trị thiếu (NA)
+cat("Số lượng giá trị thiếu trong bộ dữ liệu:", sum(is.na(df)))
+# 3. Thống kê mô tả sơ bộ biến mục tiêu
+summary(df$medv)
+# 4. Kiểm tra dữ liệu trùng
+sum(duplicated(df))
+```
+
+Nhận xét: Bộ dữ liệu gồm 506 quan sát và 14 biến, tất cả đều là biến số. Kết quả kiểm tra cho thấy dữ liệu không có giá trị thiếu (NA = 0) và không có bản ghi trùng lặp. Biến mục tiêu medv có giá trị trung bình là 22,53 (nghìn USD), tương đương khoảng 22.530 USD, giá trị nhỏ nhất là 5.000 USD và lớn nhất là 50.000 USD.
+
+# 4. Phân tích mô tả và trực quan hóa
+
+# 4.1. Phân phối giá nhà (Histogram)
+
+```{r plot_histogram}
+ggplot(df, aes(x=medv)) + 
+  geom_histogram(bins=30, fill="#2c3e50", color="white") +
+  labs(title="Phân phối giá nhà trung vị (medv)", x="Giá nhà (1000$)", y="Tần suất") +
+  theme_minimal()
+```
+
+Nhận xét: 
+- Giá nhà có phân phối hơi lệch phải, tập trung chủ yếu trong khoảng từ 15.000 đến 25.000 USD. Điều này cho thấy phần lớn các căn nhà trong bộ dữ liệu thuộc phân khúc giá trung bình.
+- Đáng chú ý, ở tận cùng bên phải trục hoành có một cột có tần suất cao bất thường tại mốc 50.000 USD. Dưới góc độ dữ liệu, bộ dữ liệu được giới hạn ở mức giá tối đa 50.000 USD, nghĩa là những căn nhà có giá trị lớn hơn ngưỡng này đều được ghi nhận bằng 50.000 USD. Đặc điểm này cần được lưu ý vì có thể ảnh hưởng đến quá trình xây dựng và đánh giá mô hình hồi quy tuyến tính.
+
+# 4.2. Mối quan hệ giữa Số phòng và Giá nhà (Scatterplot)
+
+```{r scatterplot}
+ggplot(df, aes(x=rm, y=medv)) + 
+  geom_point(alpha=0.5, color="#e74c3c") + 
+  geom_smooth(method="lm", color="black", se=TRUE) +
+  labs(title="Mối quan hệ giữa Số phòng (rm) và Giá nhà (medv)", 
+       x="Số phòng trung bình mỗi căn hộ", y="Giá nhà (1000$)") +
+  theme_light()
+```
+
+Nhận xét: 
+- Mối tương quan thuận: Đường xu hướng hồi quy (đường màu đen) dốc lên rõ rệt, cho thấy mối tương quan thuận tuyến tính giữa hai biến. Điều này cho thấy các căn nhà có số phòng trung bình nhiều hơn thường có giá trị cao hơn.
+- Độ phân tán và điểm dị biệt (Outliers): Dù xu hướng chung khá rõ ràng, dữ liệu lại phân tán khá rộng quanh đường hồi quy. Đáng chú ý là hiện tượng giới hạn giá trị ở mức 50.000 USD, tạo thành một dải điểm nằm ngang trên biểu đồ, có những căn nhà chỉ 5 phòng nhưng vẫn đạt giá tối đa, trong khi có những căn 8 phòng lại có giá thấp hơn. Điều này ngụ ý rằng: chỉ riêng biến số phòng chưa đủ để giải thích toàn bộ sự biến thiên của giá nhà, mà cần phải đưa thêm các biến số khác (như vị trí, môi trường, tiện ích...) vào mô hình phân tích.
+
+# 4.3. Biểu đồ cặp (Pairs Plot)
+
+```{r pairs_plot}
+pairs(df[,c("medv", "rm", "lstat", "nox", "ptratio")], 
+      main="Biểu đồ cặp giữa các biến trọng tâm",
+      col=rgb(0.2, 0.4, 0.6, 0.5), pch=16)
+```
+
+Nhận xét:
+- Các yếu tố tác động đến giá nhà (medv): Trong khi số phòng (rm) làm tăng giá nhà, thì cả 3 yếu tố còn lại đều làm giảm giá nhà. Cụ thể, biểu đồ cho thấy các khu vực có mức độ ô nhiễm cao (nox), tỷ lệ học sinh/giáo viên lớn (ptratio) hoặc tỷ lệ dân cư thu nhập thấp cao (lstat) thường có giá nhà thấp hơn.
+- Hình dáng đặc biệt của biến thu nhập thấp (lstat): Mối quan hệ giữa tỷ lệ dân thu nhập thấp và giá nhà không hoàn toàn tuyến tính mà có dạng hơi uốn cong. Điều này cho thấy: khi tỷ lệ dân cư thu nhập thấp tăng ở mức thấp đến trung bình, giá nhà giảm khá nhanh; tuy nhiên khi tỷ lệ này tiếp tục tăng, tốc độ giảm của giá nhà có xu hướng chậm lại.
+- Sự liên kết giữa các yếu tố với nhau: Biểu đồ cũng cho thấy các biến này có liên quan mật thiết với nhau. Ví dụ, khu vực càng ô nhiễm khói bụi (nox) thì thường lại là nơi có nhiều người thu nhập thấp sinh sống (lstat). Vì các yếu tố này có sự tương quan với nhau, nên khi xây dựng mô hình dự báo ở bước sau, ta cần phải kiểm tra cẩn thận để tránh gặp hiện tượng đa cộng tuyến.
+
+# 5. Mô hình/phương pháp chính
+
+Chúng ta tiến hành xây dựng 2 mô hình hồi quy tuyến tính bội: 
+Mô hình 1 (Full Model): Sử dụng toàn bộ 13 biến độc lập để dự báo giá nhà. Kết quả kiểm định cho thấy hai biến age và indus có p-value lớn hơn 0,05 nên chưa có ý nghĩa thống kê trong mô hình.
+Mô hình 2 (Selected Model): Loại bỏ hai biến age và indus do không có ý nghĩa thống kê ở mức ý nghĩa 5% (p-value > 0,05), giữ lại 11 biến còn lại để xây dựng mô hình.
+
+```{r model}
+# Mô hình đầy đủ
+m1 <- lm(medv ~ ., data = df)
+
+# Mô hình chọn biến (Loại bỏ age và indus)
+m2 <- lm(medv ~ crim + zn + chas + nox + rm + dis + rad + tax + ptratio + black + lstat, data = df)
+```
+
+
+
+# 6. Kết quả và diễn giải
+
+# 6.1. So sánh hiệu quả mô hình
+
+```{r so_sanh}
+# Hàm tính RMSE
+get_rmse <- function(m) { sqrt(mean(m$residuals^2)) }
+
+compare <- data.frame(
+  Chi_so = c("R-squared", "Adjusted R-squared", "RMSE"),
+  Mo_hinh_Full = c(summary(m1)$r.squared, summary(m1)$adj.r.squared, get_rmse(m1)),
+  Mo_hinh_Reduced = c(summary(m2)$r.squared, summary(m2)$adj.r.squared, get_rmse(m2))
+)
+knitr::kable(compare, digits = 4, caption = "Bảng so sánh hiệu suất dự báo")
+```
+
+Nhận xét: 
+Nhìn vào bảng so sánh, ta thấy: khi bỏ đi 2 biến (là tuổi thọ nhà age và diện tích công nghiệp indus), sai số của mô hình (RMSE) có tăng lên một chút. Tuy nhiên, Mô hình chọn biến (đã rút gọn) vẫn là lựa chọn tốt nhất, vì những lý do thực tế sau:
+- Sai số RMSE chỉ tăng không đáng kể (từ 4.6792 lên 4.6797), cho thấy việc loại bỏ hai biến hầu như không ảnh hưởng đến khả năng dự báo của mô hình. Độ chênh lệch này rất nhỏ, gần như không ảnh hưởng đến kết quả dự đoán giá tiền thực tế của một căn nhà.
+- Dù sai số tăng nhẹ, nhưng chỉ số Adjusted R-squared (thước đo độ tin cậy thực sự của mô hình) lại tăng từ 0.7338 lên 0.7348. Điều này cho thấy hai biến bị loại bỏ đóng góp rất ít vào khả năng giải thích của mô hình. Việc loại bỏ hai biến này giúp mô hình đơn giản hơn nhưng vẫn duy trì được khả năng giải thích dữ liệu.
+- Trong thực tế kinh doanh, nếu hai cách tính đều cho ra kết quả dự báo tốt như nhau (mô hình giải thích khoảng 74% sự biến thiên của giá nhà) mô hình đơn giản thường được ưu tiên hơn. Một mô hình đơn giản không chỉ dễ tính toán, dễ diễn giải hơn, đồng thời góp phần hạn chế hiện tượng quá khớp (overfitting) (tức là chỉ dự báo đúng với những dữ liệu cũ đã biết, nhưng lại dự báo kém chính xác nếu áp dụng cho những căn nhà mới trong tương lai).
+
+# 6.2. Diễn giải ý nghĩa kinh tế - xã hội
+
+```{r y_nghia}
+# Xem chi tiết các hệ số hồi quy
+summary(m2)
+# Kiểm tra đa cộng tuyến (VIF)
+vif(m2)
+# Kiểm tra giả định phương sai không đổi
+plot(m2, which = 1)
+```
+
+Nhận xét:
+- Kết quả kiểm tra hệ số phóng đại phương sai (VIF) cho thấy tất cả các biến đều có VIF nhỏ hơn 10. Điều này cho thấy hiện tượng đa cộng tuyến không nghiêm trọng và các biến độc lập không gây ảnh hưởng đáng kể đến độ ổn định của mô hình.
+- Biểu đồ Residuals vs Fitted cho thấy phần dư phân bố khá ngẫu nhiên quanh đường 0, không xuất hiện xu hướng rõ rệt. Điều này cho thấy giả định phương sai không đổi của mô hình được đáp ứng ở mức chấp nhận được.
+- Dựa vào công thức tính toán của mô hình, với điều kiện các yếu tố khác được giữ nguyên, ta có thể diễn giải ảnh hưởng của các biến theo đơn vị tiền tệ (đơn vị: USD) như sau:
+- Số phòng (rm, hệ số = 3.80): Trong các biến của mô hình, rm có hệ số dương lớn và có ý nghĩa thống kê, cho thấy số phòng trung bình có ảnh hưởng tích cực đến giá nhà. Khi số phòng trung bình của căn nhà tăng thêm 1 phòng, giá nhà trung vị được dự báo tăng khoảng 3.800 USD, nếu các yếu tố khác không đổi.
+- Thành phần dân cư (lstat, hệ số = -0.52): Tỷ lệ dân cư có thu nhập thấp tại khu vực cứ tăng lên 1% thì giá nhà được dự báo giảm khoảng 522 USD. Điều này cho thấy những khu vực có tỷ lệ dân cư thu nhập thấp cao thường có giá nhà thấp hơn
+- Chất lượng giáo dục (ptratio, hệ số = -0.95): Tỷ lệ học sinh/giáo viên cứ tăng thêm 1 đơn vị (nghĩa là quy mô lớp học lớn hơn, giáo viên phải quản lý nhiều học sinh hơn) thì giá nhà giảm khoảng 946 USD. Kết quả cho thấy khu vực có tỷ lệ học sinh trên giáo viên thấp thường gắn với mức giá nhà cao hơn.
+- Mức độ ô nhiễm (nox, hệ số = -17.38): Biến nox có hệ số âm và có ý nghĩa thống kê, cho thấy mức độ ô nhiễm không khí cao có xu hướng làm giảm giá nhà. Khi nồng độ NOx tăng thêm 1 đơn vị, giá nhà trung vị được dự báo giảm khoảng 17.380 USD, nếu các yếu tố khác không đổi. Điều này cho thấy chất lượng môi trường có ảnh hưởng đáng kể đến giá trị bất động sản.
+
+# 7. Hạn chế
+
+- Hạn chế của mô hình hồi quy tuyến tính: Mô hình hồi quy tuyến tính giả định mối quan hệ tuyến tính giữa các biến. Tuy nhiên, trong thực tế nhiều yếu tố có thể tác động theo dạng phi tuyến, làm giảm khả năng phản ánh chính xác của mô hình. Chẳng hạn, khi khu vực mới bắt đầu ô nhiễm, giá nhà có thể giảm mạnh, nhưng khi đã ở mức ô nhiễm cao thì giá nhà có xu hướng ổn định ở mức thấp và mức giảm trở nên chậm hơn.
+- Sự lỗi thời của mức giá: Dữ liệu này được thu thập từ thập niên 1970. Mặc dù các quy luật cốt lõi (nhà có diện tích lớn thường có giá cao hơn, trong khi khu vực có mức độ ô nhiễm cao thường có giá nhà thấp hơn) vẫn luôn đúng, nhưng con số 25.000 USD không còn phản ánh đúng vật giá hay sức mua của thế kỷ 21 do ảnh hưởng của lạm phát.
+
+# 8. Kết luận
+
+- Đối với doanh nghiệp bất động sản: Để bán được nhà với giá cao, chủ đầu tư nên ưu tiên lựa chọn các quỹ đất nằm xa khu công nghiệp để tránh khói bụi. Về thiết kế, nên ưu tiên xây dựng các căn hộ diện tích rộng, nhiều phòng ngủ. Đồng thời, các dự án nằm gần khu vực có hệ thống trường học tốt sẽ là một lợi thế cạnh tranh đáng kể.
+- Đối với cơ quan quản lý đô thị: Để nâng cao giá trị khu vực và thu hút người dân về sinh sống, chính quyền cần quy hoạch các nhà máy phát thải ra xa khu dân cư. Bên cạnh đó, việc đầu tư ngân sách để xây thêm trường, tuyển thêm giáo viên (nhằm giảm tải cho các lớp học) là một giải pháp quan trọng để phát triển một đô thị có giá trị bền vững.
+Nhìn chung, mô hình hồi quy tuyến tính bội với các biến được chọn đạt khả năng giải thích khoảng 74% biến thiên của giá nhà và có thể sử dụng như một công cụ tham khảo trong phân tích giá bất động sản.
+
+
+# 9. Phụ lục mã R
+
+Dưới đây là toàn bộ mã R được sử dụng để xử lý dữ liệu, xây dựng mô hình và đánh giá kết quả:
+
+```{r final}
+library(MASS)      
+library(ggplot2)   
+library(car)       
+library(corrplot)  
+
+data("Boston")
+df <- Boston
+
+# Mô tả cấu trúc và thống kê
+str(df)
+summary(df)
+cat("Số lượng giá trị thiếu (NA):", sum(is.na(df)))
+sum(duplicated(df))
+
+# 3.1. Histogram bằng ggplot2
+ggplot(df, aes(x=medv)) + 
+  geom_histogram(bins=30, fill="#2c3e50", color="white") +
+  labs(title="Phân phối giá nhà trung vị (medv)", x="Giá nhà (1000$)", y="Tần suất") +
+  theme_minimal()
+
+# 3.2. Scatterplot bằng ggplot2 (rm vs medv)
+ggplot(df, aes(x=rm, y=medv)) + 
+  geom_point(alpha=0.5, color="#e74c3c") + 
+  geom_smooth(method="lm", color="black", se=TRUE) +
+  labs(title="Mối quan hệ giữa Số phòng (rm) và Giá nhà (medv)", 
+       x="Số phòng trung bình mỗi căn hộ", y="Giá nhà (1000$)") +
+  theme_light()
+
+# 3.3. Biểu đồ cặp (Pairs Plot) cho các biến trọng tâm
+pairs(df[,c("medv", "rm", "lstat", "nox", "ptratio")], 
+      main="Biểu đồ cặp giữa các biến trọng tâm",
+      col=rgb(0.2, 0.4, 0.6, 0.5), pch=16)
+
+# Mô hình đầy đủ
+m1 <- lm(medv ~ ., data = df)
+
+# Mô hình chọn biến (Loại bỏ age và indus)
+m2 <- lm(medv ~ crim + zn + chas + nox + rm + dis + rad + tax + ptratio + black + lstat, data = df)
+
+
+# Hàm tính RMSE
+get_rmse <- function(m) { sqrt(mean(m$residuals^2)) }
+
+compare <- data.frame(
+  Chi_so = c("R-squared", "Adjusted R-squared", "RMSE"),
+  Mo_hinh_Full = c(summary(m1)$r.squared, summary(m1)$adj.r.squared, get_rmse(m1)),
+  Mo_hinh_Reduced = c(summary(m2)$r.squared, summary(m2)$adj.r.squared, get_rmse(m2))
+)
+knitr::kable(compare, digits = 4, caption = "Bảng so sánh hiệu suất dự báo")
+
+
+# Xem chi tiết các hệ số hồi quy
+summary(m2)
+
+# Kiểm tra đa cộng tuyến (VIF)
+vif(m2)
+
+# Vẽ biểu đồ chẩn đoán mô hình (Residuals vs Fitted)
+plot(m2, which = 1)
+```
